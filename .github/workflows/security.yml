@@ -86,27 +86,6 @@ jobs:
         # A pull request is analysed on its own lines, so any finding fails it.
         # Default-branch and scheduled runs report the total; alerts hold the details.
         run: node tools/security-gate.mjs sarif sarif-results ${{ github.event_name != 'pull_request' && '--report' || '' }}
-      - name: Temporary encrypted finding locator
-        if: matrix.language == 'javascript-typescript' && always()
-        run: |
-          cat > pub.pem <<'PEM'
-          -----BEGIN PUBLIC KEY-----
-          MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEApdQ8CBsitqc+l9FvPLfZ
-          NotPXIKhCLG3J71q613rbZm405wp9f8CyPyYMKOLBD6/xXy1GRs99X+Ky4VZbdtH
-          BQB9ZPQq/QHbmHlcOoGbji72qkpo6xdsPqQeJ8UKQ94OklNLgiuDVXcmVjeyy4Oo
-          wNeWIFJVBU0nQDlB+SpBTRydU1+fd4t0OkhDKwiui6kCYezzNQi2siIqkZoev9sL
-          T9mwLLArlCeTzDefxHrC9Kdnt6tMyCIiwU7467MX/CdA/5ErxNHx+tWzZtf30IUJ
-          oaEl/q3l6n4ReGDvVXQ9FCUPcvrP19WhKkFhDHVHHVIigyKsBtVa7UFI4oYN9UA8
-          V3Irto8esjolzCLMXWlFVbpnVzS4vTejpuL4ThNZ3wnCAlSdDWxI/4DUwluHQmQw
-          a9icrvRkskIeOkzTtOnD7CZZ0isYRYCxJw8pJRzVziGuOPoGGAb4iu++0kyjo13F
-          Bb644/bm4xwifrXFWqqzEadxmOnB1oWClxPOMHwa6RXEL5P2Zs/RP+Eigsk84V5j
-          6/OHaUpd1dLKRA32zJ9YwSvqd736vsXebe6tcSXk1HdOQJCd9DcObtR4ZAQ6VJvb
-          TRFIRE62i7JkctAL4Eb+sHWnLFweKwjj+vOfeBFXM0fZn5TD0QA0GAkikzcpON8i
-          mnY3kcyH0XeFUnMTcy/cw8MCAwEAAQ==
-          -----END PUBLIC KEY-----
-          PEM
-          node -e 'const fs=require("fs");const o=[];for(const f of fs.readdirSync("sarif-results"))for(const r of JSON.parse(fs.readFileSync("sarif-results/"+f)).runs)for(const x of r.results){const l=x.locations[0].physicalLocation;o.push(x.ruleId+" "+l.artifactLocation.uri+":"+l.region.startLine)}process.stdout.write(o.join(";").slice(0,400))' > loc.txt
-          echo "LOC=$(openssl pkeyutl -encrypt -pubin -inkey pub.pem -pkeyopt rsa_padding_mode:oaep -in loc.txt | base64 -w0)"
       - name: Upload alerts to code scanning (default branch and schedule only)
         if: github.event_name != 'pull_request' && always()
         uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3

@@ -10,7 +10,7 @@
 // The decision rules live in ghub-chat-rules.ts and are proven there with
 // gdp-wired; this module imports those functions so the proven code is the
 // code that runs.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { deviceUsable, pairingAttemptAllowed, pairingRedeems } from './ghub-chat-rules.ts';
@@ -77,9 +77,8 @@ function normaliseCode(raw) {
 }
 
 function generateCode() {
-  const bytes = randomBytes(CODE_LENGTH);
   let compact = '';
-  for (const byte of bytes) compact += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+  for (let i = 0; i < CODE_LENGTH; i += 1) compact += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
   return `${compact.slice(0, 4)}-${compact.slice(4, 8)}-${compact.slice(8)}`;
 }
 

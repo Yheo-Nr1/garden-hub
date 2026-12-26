@@ -83,7 +83,9 @@ jobs:
           upload: never
           output: sarif-results
       - name: Gate on the finding count (count only)
-        run: node tools/security-gate.mjs sarif sarif-results
+        # A pull request is analysed on its own lines, so any finding fails it.
+        # Default-branch and scheduled runs report the total; alerts hold the details.
+        run: node tools/security-gate.mjs sarif sarif-results ${{ github.event_name != 'pull_request' && '--report' || '' }}
       - name: Upload alerts to code scanning (default branch and schedule only)
         if: github.event_name != 'pull_request' && always()
         uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3

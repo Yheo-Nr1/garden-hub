@@ -1,0 +1,13 @@
+scenarios:
+  - scenario: mesh-backed-history-history-after-restart
+    test: tests/mesh-history-262/orca.test.ts
+    assertion: 'History after restart'
+  - scenario: mesh-backed-history-unavailable-history
+    test: tests/mesh-history-262/orca.test.ts
+    assertion: 'Unavailable history'
+  - scenario: mesh-backed-send-send-and-retry
+    test: tests/mesh-history-262/orca.test.ts
+    assertion: 'Send and retry'
+  - scenario: mesh-backed-send-failed-send
+    test: tests/mesh-history-262/orca.test.ts
+    assertion: 'Failed send'

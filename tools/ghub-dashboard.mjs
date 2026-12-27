@@ -1319,7 +1319,7 @@ export function createDashboardServer(options = {}) {
           ...(resolvedMeshUrl === undefined ? {} : { meshUrl: resolvedMeshUrl }),
           agent: resolvedMeshAgent,
           harness: resolvedMeshAgent,
-          ...(typeof changesWorkspace === 'string' ? { cwd: changesWorkspace } : {}),
+          cwd: process.env.GHUB_MESH_IDENTITY_CWD || process.cwd(),
         }));
 
   if (!isLoopbackBindHost(resolvedBindHost) && resolvedAllowedHosts.length === 0) {
@@ -2189,7 +2189,7 @@ export function createDashboardServer(options = {}) {
       const page = pageParameter(url.searchParams, '20');
       if (page.error) return json(res, 400, { error: 'Invalid page', reason: 'invalid-page' });
       try {
-        return json(res, 200, dashboardMail.listThreads(page));
+        return json(res, 200, await dashboardMail.listThreads(page));
       } catch (error) {
         return mailJsonError(res, error);
       }
@@ -2207,7 +2207,7 @@ export function createDashboardServer(options = {}) {
       const page = pageParameter(url.searchParams, '20');
       if (page.error) return json(res, 400, { error: 'Invalid page', reason: 'invalid-page' });
       try {
-        return json(res, 200, dashboardMail.getThreadHistory(threadId, page));
+        return json(res, 200, await dashboardMail.getThreadHistory(threadId, page));
       } catch (error) {
         return mailJsonError(res, error);
       }

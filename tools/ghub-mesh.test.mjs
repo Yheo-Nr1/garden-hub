@@ -113,6 +113,17 @@ function fakeMesh({ meshId = 'garden-hub-garden-hub-1a2b3c4d@nams-mac', inbox = 
 // 1. Proven delivery-stage rule, driven through the real functions
 // ---------------------------------------------------------------------------
 
+// These historical fixtures exercise the injected local-mail compatibility
+// adapter. The production transport's history path has separate regressions.
+function legacyTransport(transport) {
+  return new Proxy(transport, {
+    get(target, key) {
+      if (key === 'historyPage' || key === 'historyEvents') return undefined;
+      return target[key];
+    },
+  });
+}
+
 test('MESH-1: the proven meshStage rule decides the stage; accepted is not delivered', () => {
   // Every combination: a stage above accepted needs its recorded evidence.
   for (const accepted of [0, 1]) {
@@ -276,7 +287,7 @@ test('MESH-4: a message travels through Mesh and its stage comes from recorded e
       mailDir: dir,
       actor: 'owner',
       peers: ['codex-codex-9f8e7d6c@nams-mac'],
-      meshTransport: transport,
+      meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:00:00.000Z'),
     });
 
@@ -335,7 +346,7 @@ test('MESH-268: a registered card address is a valid recipient, any other mesh a
     const mesh = fakeMesh();
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [], meshTransport: legacyTransport(transport),
       recipientAddresses: ['codex-codex-9f8e7d6c@nams-mac'],
     });
     const sent = await mail.sendMessage({ commandId: 'cmd-card-1', to: 'codex-codex-9f8e7d6c@nams-mac', body: 'report' });
@@ -363,7 +374,7 @@ test('MESH-5: an inbound Mesh item is recorded as delivered evidence and can be 
     });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:04:00.000Z'),
     });
 
@@ -455,7 +466,7 @@ test('MESH-8: two messages in one Mesh conversation are both kept, not collapsed
     });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:05:00.000Z'),
     });
 
@@ -497,7 +508,7 @@ test('MESH-9: two replies recorded in one Mesh conversation are both kept', asyn
     const mesh = fakeMesh();
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:00:00.000Z'),
     });
     const sent = await mail.sendMessage({
@@ -536,7 +547,7 @@ test('MESH-266: a reply seen in both conversation events and the inbox is shown 
       const mesh = fakeMesh();
       const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
       const mail = createDashboardMail({
-        mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: transport,
+        mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: legacyTransport(transport),
         now: () => new Date('2026-12-10T10:00:00.000Z'),
       });
       const sent = await mail.sendMessage({ commandId: `cmd-266-${inboxFirst}`, to: 'codex-codex-9f8e7d6c@nams-mac', body: 'question' });
@@ -569,7 +580,7 @@ test('MESH-266: a skipped duplicate never drops a later reply, and equal text fo
     const mesh = fakeMesh();
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: ['codex-codex-9f8e7d6c@nams-mac'], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:00:00.000Z'),
     });
     const peer = 'codex-codex-9f8e7d6c@nams-mac';
@@ -619,7 +630,7 @@ test('MESH-10: the inbox cursor skips an unrecordable frame but never past an it
     });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl, now: () => Date.parse('2026-12-10T10:00:00.000Z') });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:05:00.000Z'),
     });
 
@@ -691,7 +702,7 @@ test('MESH-7: the Mesh routes report the hub identity and sync behind the chat a
   const running = await startUnix({
     eventsDir: dir, sessionToken: token, mailDir: dir, mailActor: 'owner',
     mailPeers: ['codex-codex-9f8e7d6c@nams-mac'],
-    meshTransport: transport,
+    meshTransport: legacyTransport(transport),
     allowedHosts: ['hub.lan:47820'], allowedOrigins: ['https://hub.lan:47820'],
     now: () => new Date('2026-12-10T10:00:00.000Z'),
   });
@@ -753,7 +764,7 @@ test('MESH-251: a send during a suspended sync keeps its conversation link', asy
     };
     const mail = createDashboardMail({
       mailDir: dir, actor: 'owner',
-      peers: [recipient], meshTransport: transport,
+      peers: [recipient], meshTransport: legacyTransport(transport),
     });
     const syncing = mail.syncMesh({ waitMs: 20 });
     await entered;
@@ -780,7 +791,7 @@ test('MESH-251: overlapping syncs and a send during stage lookup preserve state'
     const mesh = fakeMesh({ recipient });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl });
     const mail = createDashboardMail({ mailDir: dir, actor: 'owner',
-      peers: [recipient], meshTransport: transport });
+      peers: [recipient], meshTransport: legacyTransport(transport) });
     const send = (commandId) => mail.sendMessage({ commandId,
       to: recipient, body: 'fixture' });
     const first = await send('cmd-first');
@@ -828,7 +839,7 @@ test('MESH-254: failed reply write withholds answered stage and retries past MAX
     const mesh = fakeMesh({ recipient });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: legacyTransport(transport),
       now: () => new Date('2026-12-10T10:00:00.000Z'),
     });
     const first = await mail.sendMessage({ commandId: 'cmd-254-first', to: recipient, body: 'question one' });
@@ -893,7 +904,7 @@ test('MESH-254: interrupted stage refresh after cursor save stays retryable acro
     });
     const transport1 = createMeshTransport({ fetchImpl: mesh.fetchImpl });
     const mail1 = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: transport1,
+      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: legacyTransport(transport1),
       now: () => new Date('2026-12-10T10:00:00.000Z'),
     });
     const first = await mail1.sendMessage({ commandId: 'cmd-254-stage-1', to: recipient, body: 'track me' });
@@ -913,7 +924,7 @@ test('MESH-254: interrupted stage refresh after cursor save stays retryable acro
     // Ordinary restart on the same directory must retain the already-written inbound record.
     const transport2 = createMeshTransport({ fetchImpl: mesh.fetchImpl });
     const mail2 = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: transport2,
+      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: legacyTransport(transport2),
       now: () => new Date('2026-12-10T10:05:00.000Z'),
     });
     const bodiesAfterRestart = mail2.listThreads({}).threads
@@ -996,7 +1007,7 @@ test('MESH-254: inbound record is fsynced (file + dir) before cursor commit; dur
     });
     const transport = createMeshTransport({ fetchImpl: mesh.fetchImpl });
     const mail = createDashboardMail({
-      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: transport,
+      mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: legacyTransport(transport),
       fileOps, now: () => new Date('2026-12-10T10:02:00.000Z'),
     });
 
@@ -1025,7 +1036,7 @@ test('MESH-254: inbound record is fsynced (file + dir) before cursor commit; dur
     // 3. Restart on same directory: item is already stored, cursor catches up with zero duplicates.
     const restarted = createDashboardMail({
       mailDir: dir, actor: 'owner', peers: [recipient],
-      meshTransport: createMeshTransport({ fetchImpl: mesh.fetchImpl }),
+      meshTransport: legacyTransport(createMeshTransport({ fetchImpl: mesh.fetchImpl })),
       fileOps, now: () => new Date('2026-12-10T10:03:00.000Z'),
     });
     const recovered = await restarted.syncMesh({ waitMs: 20 });
@@ -1061,7 +1072,7 @@ test('MESH-258: transient tasks/get failures through real createMeshTransport pr
       };
       const transport = createMeshTransport({ fetchImpl: wrappedFetch });
       const mail = createDashboardMail({
-        mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: transport,
+        mailDir: dir, actor: 'owner', peers: [recipient], meshTransport: legacyTransport(transport),
         now: () => new Date('2026-12-10T10:00:00.000Z'),
       });
       const sent = await mail.sendMessage({ commandId: `cmd-258-${mode}`, to: recipient, body: 'question' });
@@ -1276,7 +1287,7 @@ test('MESH-255: sync queue enforces mutual exclusion, FIFO order, and tail recov
       },
       stageFor: async () => ({ events: ['accepted'], observed_at: '2026-12-10T10:00:00.000Z', reply: null, replies: [] }),
     };
-    const mail = createDashboardMail({ mailDir: dir, actor: 'owner', peers: [], meshTransport: transport });
+    const mail = createDashboardMail({ mailDir: dir, actor: 'owner', peers: [], meshTransport: legacyTransport(transport) });
 
     const p1 = mail.syncMesh({ waitMs: 20 });
     await entered;

@@ -306,7 +306,7 @@ export function createMeshTransport({
       return { to, status: 'unavailable', conversationId: null };
     }
     const results = reply.body.results && typeof reply.body.results === 'object' ? reply.body.results : {};
-    const outcome = results[target] ?? Object.values(results)[0] ?? null;
+    const outcome = results[target] ?? null;
     if (outcome && outcome.status === 'accepted' && typeof outcome.conversationId === 'string' && outcome.conversationId !== '') {
       return { to, status: 'accepted', conversationId: outcome.conversationId, meshId: target };
     }
@@ -397,5 +397,33 @@ export function createMeshTransport({
     }
   }
 
-  return { agent: normalizedAgent, harness: normalizedHarness, list, send, inbox, events, stageFor };
+  async function historyRpc(method, params) {
+    const current = await ensureSession();
+    const id = `ghub-${method}`;
+    const reply = await callJson(`${meshBase}/a2a`, {
+      headers: { authorization: `Bearer ${current.inboxCapability}` },
+      body: { jsonrpc: '2.0', id, method, params },
+    });
+    const envelope = reply.body;
+    if (reply.status !== 200 || envelope?.jsonrpc !== '2.0' || envelope.id !== id
+      || envelope.error || !envelope.result || typeof envelope.result !== 'object') {
+      throw new MeshTransportError('Mesh history unavailable', 'mesh-history-unavailable');
+    }
+    return { meshId: current.meshId, result: envelope.result };
+  }
+
+  async function historyPage(after = 0) {
+    const { meshId, result } = await historyRpc('history/list', { after, limit: 100 });
+    return { ...result, meshId };
+  }
+
+  async function historyEvents(conversationId, expectedMeshId) {
+    const { meshId, result } = await historyRpc('history/events', { conversationId });
+    if ((expectedMeshId && expectedMeshId !== meshId) || !Array.isArray(result.events)) {
+      throw new MeshTransportError('Mesh history unavailable', 'mesh-history-unavailable');
+    }
+    return result.events;
+  }
+
+  return { agent: normalizedAgent, harness: normalizedHarness, list, send, inbox, events, stageFor, historyPage, historyEvents };
 }

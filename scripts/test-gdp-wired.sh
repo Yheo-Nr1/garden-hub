@@ -227,3 +227,16 @@ if [ "$device_appr_broken_rc" -ne 1 ] || ! grep -q "1 broken" <<<"$device_appr_b
 fi
 
 echo "gdp-wired self-test passed."
+
+echo "==> Mesh history acceptance (3 laws + negative controls)"
+history_out="$(gdp-wired check --no-propose tools/ghub-mesh-history-rules.ts 2>&1)" || { echo "$history_out"; exit 1; }
+grep -q "3 of 3 stated laws proven" <<<"$history_out" || { echo "$history_out"; exit 1; }
+for fixture in broken-mesh-history-rules deny-mesh-history-rules; do
+  set +e
+  history_broken="$(gdp-wired check --no-propose "tests/fixtures/gdp/$fixture.ts" 2>&1)"
+  history_rc=$?
+  set -e
+  if [ "$history_rc" -ne 1 ] || ! grep -q "broken" <<<"$history_broken"; then
+    echo "$history_broken"; exit 1
+  fi
+done

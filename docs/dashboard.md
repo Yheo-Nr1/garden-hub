@@ -569,9 +569,12 @@ through the existing Colony Mesh — there is no second delivery path:
   directory is used. A different enrollment identity cannot read the old
   endpoint history; an unauthorized history request returns HTTP 503.
 - Mesh must provide the history API and retain history for the hub endpoint.
-  The history API must return positive persisted reply sequences and stable
-  conversation IDs. Identical overlapping rows are deduplicated; conflicting
-  records or a walk exceeding 100 pages of up to 100 rows fail with HTTP 503.
+  The history API must return positive persisted reply sequences, stable
+  conversation IDs and at most the requested 100 rows per page. Identical
+  rows overlapping a page boundary are deduplicated. A page advertising more
+  history must advance the cursor; a terminal page may repeat identical rows
+  at the current cursor. Conflicting records, invalid pagination or a walk
+  exceeding 100 pages fail with HTTP 503.
   Existing local mail files are left in place for MCP mail and are ignored by
   Mesh-configured dashboard chat.
 

@@ -24,7 +24,7 @@ function fixture() {
       const nextCursor = entries.at(-1)?.cursor ?? after;
       return { meshId: hub, entries, nextCursor, hasMore: rows.some(row => row.cursor > nextCursor) };
     },
-    async historyEvents(id) { return id === request.conversationId ? [{ type: 'replied', logicalId: 'reply:request-1', createdAt: at, content: 'answer' }] : []; },
+    async historyEvents(id) { return id === request.conversationId ? [{ type: 'replied', sequence: 4, logicalId: 'reply:request-1', createdAt: at, content: 'answer' }] : []; },
     async send(input) { calls.push(input); return unavailable ? { status: 'unavailable' } : { status: 'accepted', conversationId: 'new-1', meshId: peer }; },
     async inbox() { throw Error('legacy inbox must not be read'); },
     async stageFor() { throw Error('legacy stage must not be read'); },
@@ -88,7 +88,7 @@ test('HISTORY-262-5: a purged canonical reply cannot be resurrected by a routed 
     const transport = {
       async historyPage() { return { meshId: hub, entries: [request, copy], nextCursor: 2, hasMore: false }; },
       async historyEvents(id) {
-        return id === request.conversationId ? [{ type: 'replied', logicalId: 'reply:request-1', createdAt: at, content: null, purgedAt: at }] : [];
+        return id === request.conversationId ? [{ type: 'replied', sequence: 4, logicalId: 'reply:request-1', createdAt: at, content: null, purgedAt: at }] : [];
       },
       async send() {}, async inbox() {}, async stageFor() {},
     };
@@ -145,5 +145,50 @@ test('HISTORY-262-8: unauthorized history returns unavailable and never reads lo
     } });
     await assert.rejects(() => createDashboardMail({ mailDir: root, meshTransport: transport }).listThreads(), { status: 503 });
     assert.deepEqual(readdirSync(root), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('HISTORY-262-9: distinct reply events and routed copies survive reload with stable IDs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ghub-history-'));
+  try {
+    const later = '2026-01-01T00:01:00Z';
+    const secondCopy = { ...copy, cursor: 3, conversationId: 'copy-2', createdAt: later, content: 'another answer' };
+    const transport = {
+      async historyPage() { return { meshId: hub, entries: [request, copy, secondCopy], nextCursor: 3, hasMore: false }; },
+      async historyEvents(id) {
+        return id === request.conversationId ? [
+          { type: 'replied', sequence: 4, logicalId: copy.logicalId, createdAt: at, content: copy.content },
+          { type: 'replied', sequence: 5, logicalId: copy.logicalId, createdAt: later, content: secondCopy.content },
+        ] : [];
+      },
+      async send() {}, async inbox() {}, async stageFor() {},
+    };
+    const history = () => createDashboardMail({ mailDir: root, peers: [peer], meshTransport: transport }).getThreadHistory(request.conversationId);
+    const first = await history();
+    assert.deepEqual(first.messages.map(message => message.body), ['question', 'answer', 'another answer']);
+    assert.equal(new Set(first.messages.map(message => message.id)).size, 3);
+    assert.deepEqual(await history(), first);
+    transport.historyEvents = async () => [];
+    const routedOnly = await history();
+    assert.deepEqual(routedOnly.messages.map(message => message.body).sort(), ['another answer', 'answer', 'question']);
+    assert.equal(new Set(routedOnly.messages.map(message => message.id)).size, 3);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('HISTORY-262-10: ambiguous routed copies cannot restore purged reply text', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ghub-history-'));
+  try {
+    const copies = [copy, { ...copy, cursor: 3, conversationId: 'copy-2', content: 'other answer' }];
+    const transport = {
+      async historyPage() { return { meshId: hub, entries: [request, ...copies], nextCursor: 3, hasMore: false }; },
+      async historyEvents(id) {
+        return id === request.conversationId ? [{ type: 'replied', sequence: 4, createdAt: at, content: null, purgedAt: at }] : [];
+      },
+      async send() {}, async inbox() {}, async stageFor() {},
+    };
+    const result = await createDashboardMail({ mailDir: root, peers: [peer], meshTransport: transport }).getThreadHistory(request.conversationId);
+    assert.equal(result.messages.filter(message => message.body === '[Message expired]').length, 3);
+    assert.equal(new Set(result.messages.map(message => message.id)).size, 4);
+    assert.equal(result.messages.some(message => copies.some(copy => copy.content === message.body)), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

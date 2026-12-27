@@ -9,8 +9,8 @@ function bodyOf(content, sender, replyTo, purgedAt) {
   return content.startsWith(header) ? content.slice(header.length) : content;
 }
 
-function logicalReplyId(id) {
-  return 'z-reply-' + createHash('sha256').update(id).digest('hex');
+function logicalReplyId(id, sequence) {
+  return 'z-reply-' + createHash('sha256').update(JSON.stringify([id, sequence])).digest('hex');
 }
 
 export async function readMeshHistory(transport, actor, metadata) {
@@ -35,6 +35,8 @@ export async function readMeshHistory(transport, actor, metadata) {
     if (!page.hasMore) break;
   }
   const messages = new Map();
+  const canonicalReplies = new Map();
+  const routedReplies = [];
   function threadFor(id) {
     return metadata.get(id)?.threadId ?? id;
   }
@@ -44,7 +46,7 @@ export async function readMeshHistory(transport, actor, metadata) {
   for (const row of rows) {
     const parent = row.replyTo ?? row.conversationId;
     const meta = metadata.get(parent);
-    const id = row.replyTo ? logicalReplyId(parent) : row.conversationId;
+    const id = row.conversationId;
     const events = await transport.historyEvents(row.conversationId, identity);
     if (!Array.isArray(events)) throw Error('Invalid history events');
     const delivery = stageFromEvents(row.state === 'expired' || row.state === 'unknown-outcome'
@@ -59,21 +61,50 @@ export async function readMeshHistory(transport, actor, metadata) {
       ...(row.replyTo ? { replyTo: parent } : {}),
       delivery: { stage, state, provenance, observed_at },
     };
-    // A canonical reply event wins even if its retained content has expired.
-    if (!row.replyTo || !messages.has(id)) messages.set(id, message);
+    if (row.replyTo) routedReplies.push(message);
+    else messages.set(id, message);
     for (const event of events) {
       if (event.type !== 'replied') continue;
-      if (typeof event.createdAt !== 'string' || (event.content !== null && typeof event.content !== 'string')) throw Error('Invalid history reply');
-      const replyId = logicalReplyId(row.conversationId);
-      messages.set(replyId, {
+      if (!Number.isSafeInteger(event.sequence) || event.sequence < 1 || typeof event.createdAt !== 'string'
+        || (event.content !== null && typeof event.content !== 'string')) throw Error('Invalid history reply');
+      const replyId = logicalReplyId(row.conversationId, event.sequence);
+      if (messages.has(replyId)) throw Error('Duplicate history reply sequence');
+      const reply = {
         id: replyId, threadId: threadFor(row.conversationId),
         from: nameFor(row.target, meta), to: nameFor(row.sender, meta),
         body: bodyOf(event.content, row.target, row.conversationId, event.purgedAt),
         createdAt: event.createdAt, replyTo: row.conversationId,
         meshPeer: row.sender === identity ? row.target : row.sender,
         delivery: { stage: 'answered', state: 'replied', provenance: 'mesh-conversation', observed_at: event.createdAt },
-      });
+      };
+      messages.set(replyId, reply);
+      const canonical = canonicalReplies.get(row.conversationId) ?? [];
+      canonical.push({ reply, purged: event.content === null || Boolean(event.purgedAt) });
+      canonicalReplies.set(row.conversationId, canonical);
     }
+  }
+  // The legacy gateway identifies a routed copy only by its parent. Pair copies
+  // with canonical events one-to-one, and never recover text from an expired event.
+  for (const routed of routedReplies) {
+    const candidates = canonicalReplies.get(routed.replyTo) ?? [];
+    const match = candidates.find(entry => !entry.purged && entry.reply.from === routed.from
+      && entry.reply.to === routed.to && entry.reply.body === routed.body);
+    if (match) {
+      candidates.splice(candidates.indexOf(match), 1);
+      continue;
+    }
+    const expired = candidates.filter(entry => entry.purged && entry.reply.from === routed.from && entry.reply.to === routed.to);
+    if (expired.length) {
+      const siblings = routedReplies.filter(copy => copy.replyTo === routed.replyTo && copy.from === routed.from && copy.to === routed.to);
+      if (siblings.length === 1 && expired.length === 1) {
+        candidates.splice(candidates.indexOf(expired[0]), 1);
+        continue;
+      }
+      // Identity is ambiguous once canonical content is purged. Keep distinct
+      // routed records visible without exposing potentially expired text.
+      routed.body = '[Message expired]';
+    }
+    messages.set(routed.id, routed);
   }
   return [...messages.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }

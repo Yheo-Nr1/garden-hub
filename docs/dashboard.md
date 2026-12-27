@@ -566,8 +566,12 @@ through the existing Colony Mesh — there is no second delivery path:
 - Keep the enrollment working directory stable across releases. Set
   `GHUB_MESH_IDENTITY_CWD` to the existing enrollment directory if the
   launcher uses a changing working directory. Otherwise the process working
-  directory is used.
+  directory is used. A different enrollment identity cannot read the old
+  endpoint history; an unauthorized history request returns HTTP 503.
 - Mesh must provide the history API and retain history for the hub endpoint.
+  The history API must return positive persisted reply sequences and stable
+  conversation IDs. Identical overlapping rows are deduplicated; conflicting
+  records or a walk exceeding 100 pages of up to 100 rows fail with HTTP 503.
   Existing local mail files are left in place for MCP mail and are ignored by
   Mesh-configured dashboard chat.
 

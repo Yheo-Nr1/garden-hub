@@ -192,3 +192,44 @@ test('HISTORY-262-10: ambiguous routed copies cannot restore purged reply text',
     assert.equal(result.messages.some(message => copies.some(copy => copy.content === message.body)), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('HISTORY-262-11: identical overlapping rows are projected once; conflicting rows fail closed', async () => {
+  const { readMeshHistory } = await import('./ghub-mesh-history.mjs');
+  let conflict = false;
+  const transport = {
+    async historyPage(after) {
+      if (after === 0) return { meshId: hub, entries: [request], nextCursor: 1, hasMore: true };
+      return { meshId: hub, entries: [{ ...request, ...(conflict ? { content: 'changed' } : {}) }, copy], nextCursor: 2, hasMore: false };
+    },
+    async historyEvents(id) {
+      return id === request.conversationId ? [{ type: 'replied', sequence: 4, createdAt: at, content: 'answer' }] : [];
+    },
+  };
+  const messages = await readMeshHistory(transport, 'owner', new Map());
+  assert.deepEqual(messages.map(m => m.body), ['question', 'answer']);
+  conflict = true;
+  await assert.rejects(() => readMeshHistory(transport, 'owner', new Map()), /history row/i);
+});
+
+test('HISTORY-262-12: continuously advancing history pages fail within a bounded walk', async () => {
+  const { readMeshHistory } = await import('./ghub-mesh-history.mjs');
+  let calls = 0;
+  const transport = {
+    async historyPage(after) {
+      if (++calls > 100) throw Error('unbounded walk');
+      return { meshId: hub, entries: [{ ...request, cursor: after + 1, conversationId: String(after + 1) }], nextCursor: after + 1, hasMore: true };
+    },
+    async historyEvents() { throw Error('unexpected events call'); },
+  };
+  await assert.rejects(() => readMeshHistory(transport, 'owner', new Map()), /history page limit/i);
+  assert.equal(calls, 100);
+});
+
+test('HISTORY-262-13: history replies require the persisted positive event sequence', async () => {
+  const { readMeshHistory } = await import('./ghub-mesh-history.mjs');
+  const transport = {
+    async historyPage() { return { meshId: hub, entries: [request], nextCursor: 1, hasMore: false }; },
+    async historyEvents() { return [{ type: 'replied', createdAt: at, content: 'answer' }]; },
+  };
+  await assert.rejects(() => readMeshHistory(transport, 'owner', new Map()), /invalid history reply/i);
+});

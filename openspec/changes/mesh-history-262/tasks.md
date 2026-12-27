@@ -15,3 +15,8 @@
 
 ### Task 4: Verify (SC-1, SC-2, SC-3, SC-4)
 - [ ] Run `npm test`, `orca verify mesh-history-262`, and `orca gate-code mesh-history-262` with actual test evidence. Run publish guard before publishing draft. Preserve any non-pass gate result for review.
+
+### Review follow-up
+- [x] RED/GREEN: identical overlapping history rows deduplicate; conflicting rows fail closed.
+- [x] RED/GREEN: a continuously advancing walk fails at 100 pages.
+- [x] Pin the persisted positive reply sequence contract and document the history read limits.

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { stageFromEvents } from './ghub-mesh-transport.mjs';
 
 function bodyOf(content, sender, replyTo, purgedAt) {
@@ -14,25 +15,33 @@ function logicalReplyId(id, sequence) {
 }
 
 export async function readMeshHistory(transport, actor, metadata) {
-  const rows = [];
+  const rows = new Map();
   let cursor = 0;
   let identity;
-  for (;;) {
+  for (let pageNumber = 1; ; pageNumber++) {
+    const previousCursor = cursor;
     const page = await transport.historyPage(cursor);
     if (!page || typeof page.meshId !== 'string' || (identity && identity !== page.meshId)
-      || !Array.isArray(page.entries) || typeof page.hasMore !== 'boolean') throw Error('Invalid history page');
+      || !Array.isArray(page.entries) || page.entries.length > 100 || typeof page.hasMore !== 'boolean') throw Error('Invalid history page');
     identity = page.meshId;
     for (const row of page.entries) {
-      if (!Number.isSafeInteger(row.cursor) || row.cursor <= cursor
+      if (!Number.isSafeInteger(row.cursor) || row.cursor < 1
         || typeof row.conversationId !== 'string' || typeof row.sender !== 'string'
         || typeof row.target !== 'string' || ![row.sender, row.target].includes(identity)
         || typeof row.createdAt !== 'string' || !Number.isFinite(Date.parse(row.createdAt))
         || (row.content !== null && typeof row.content !== 'string')) throw Error('Invalid history row');
+      const existing = rows.get(row.conversationId);
+      if (existing) {
+        if (!isDeepStrictEqual(existing, row)) throw Error('Conflicting history row');
+        continue;
+      }
+      if (row.cursor <= cursor) throw Error('Invalid history row');
       cursor = row.cursor;
-      rows.push(row);
+      rows.set(row.conversationId, row);
     }
-    if (page.nextCursor !== cursor || (page.hasMore && !page.entries.length)) throw Error('Invalid history cursor');
+    if (page.nextCursor !== cursor || (page.hasMore && cursor <= previousCursor)) throw Error('Invalid history cursor');
     if (!page.hasMore) break;
+    if (pageNumber === 100) throw Error('History page limit exceeded');
   }
   const messages = new Map();
   const canonicalReplies = new Map();
@@ -43,7 +52,7 @@ export async function readMeshHistory(transport, actor, metadata) {
   function nameFor(value, meta) {
     return value === identity ? actor : (meta?.target === value ? meta.to : value);
   }
-  for (const row of rows) {
+  for (const row of rows.values()) {
     const parent = row.replyTo ?? row.conversationId;
     const meta = metadata.get(parent);
     const id = row.conversationId;

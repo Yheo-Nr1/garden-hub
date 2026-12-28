@@ -274,3 +274,17 @@ test('HISTORY-306: an unconfirmed send and an inbound sender stay known with his
     assert.ok(Object.hasOwn(mail.meshInfo().addresses, peer));
   } finally { g.cleanup(); }
 });
+
+test('HISTORY-310: an address never seen in history or the ledger is refused; seen ones are admitted', async () => {
+  const f = fixture();
+  try {
+    const mail = f.service();
+    const stranger = 'stranger-test@local';
+    await assert.rejects(async () => mail.sendMessage({ commandId: 'cmd-310a', to: stranger, body: 'x' }), { status: 400, message: 'Invalid recipient' });
+    assert.equal(f.calls.length, 0);
+    await mail.listThreads();
+    await assert.rejects(async () => mail.sendMessage({ commandId: 'cmd-310b', to: stranger, body: 'x' }), { status: 400, message: 'Invalid recipient' });
+    await mail.sendMessage({ commandId: 'cmd-310c', to: peer, body: 'x' });
+    assert.equal(f.calls.length, 1);
+  } finally { f.cleanup(); }
+});

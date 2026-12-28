@@ -409,6 +409,9 @@ export function createDashboardMail({
   const hasHistory = hasMesh && typeof meshTransport.historyPage === 'function'
     && typeof meshTransport.historyEvents === 'function';
 
+  // Mesh peers seen in history reads (inbound senders included).
+  const historyPeers = new Set();
+
   async function historyMessages() {
     try {
       const metadata = new Map();
@@ -418,7 +421,11 @@ export function createDashboardMail({
           metadata.set(outcome.conversation_id, { threadId: outcome.thread_id, target: entry.target, to: outcome.to });
         }
       }
-      return await readMeshHistory(meshTransport, normalizedActor, metadata);
+      const messages = await readMeshHistory(meshTransport, normalizedActor, metadata);
+      for (const message of messages) {
+        if (typeof message.meshPeer === 'string' && message.meshPeer !== '') historyPeers.add(message.meshPeer);
+      }
+      return messages;
     } catch {
       fail(503, 'Mesh history unavailable', 'mesh-history-unavailable');
     }
@@ -594,8 +601,9 @@ export function createDashboardMail({
       if (hasHistory) {
         const addresses = {};
         for (const entry of Object.values(loadLedger().entries)) {
-          if (entry.target && entry.receipt?.outcome?.to) addresses[entry.target] = entry.receipt.outcome.to;
+          if (entry.target) addresses[entry.target] = entry.receipt?.outcome?.to ?? entry.target;
         }
+        for (const peer of historyPeers) addresses[peer] ??= peer;
         return addresses;
       }
       return loadMeshState().addresses;

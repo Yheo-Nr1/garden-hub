@@ -425,9 +425,28 @@ export function createDashboardMail({
       for (const message of messages) {
         if (typeof message.meshPeer === 'string' && message.meshPeer !== '') historyPeers.add(message.meshPeer);
       }
+      rememberHistoryPeers();
       return messages;
     } catch {
       fail(503, 'Mesh history unavailable', 'mesh-history-unavailable');
+    }
+  }
+
+  // Persist learned peers so they survive a restart (best effort).
+  function rememberHistoryPeers() {
+    try {
+      updateMeshState((state) => {
+        let changed = false;
+        for (const peer of historyPeers) {
+          if (!(peer in state.addresses)) {
+            state.addresses[peer] = peer;
+            changed = true;
+          }
+        }
+        return changed ? undefined : NO_STATE_WRITE;
+      });
+    } catch {
+      // In-memory peers still work for this process.
     }
   }
 
@@ -604,6 +623,7 @@ export function createDashboardMail({
           if (entry.target) addresses[entry.target] = entry.receipt?.outcome?.to ?? entry.target;
         }
         for (const peer of historyPeers) addresses[peer] ??= peer;
+        for (const [peer, address] of Object.entries(loadMeshState().addresses)) addresses[peer] ??= address;
         return addresses;
       }
       return loadMeshState().addresses;

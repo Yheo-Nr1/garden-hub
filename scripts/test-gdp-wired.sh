@@ -240,3 +240,14 @@ for fixture in broken-mesh-history-rules deny-mesh-history-rules; do
     echo "$history_broken"; exit 1
   fi
 done
+
+echo "==> Mesh recipient admission (3 laws + negative control)"
+recipient_out="$(gdp-wired check --no-propose tools/ghub-mesh-recipient-rules.ts 2>&1)" || { echo "$recipient_out"; exit 1; }
+grep -q "3 of 3 stated laws proven" <<<"$recipient_out" || { echo "$recipient_out"; exit 1; }
+set +e
+recipient_broken="$(gdp-wired check --no-propose tests/fixtures/gdp/broken-mesh-recipient-rules.ts 2>&1)"
+recipient_rc=$?
+set -e
+if [ "$recipient_rc" -ne 1 ] || ! grep -q "broken" <<<"$recipient_broken"; then
+  echo "$recipient_broken"; exit 1
+fi

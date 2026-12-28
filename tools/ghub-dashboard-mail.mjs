@@ -49,6 +49,7 @@ import { decideLockAcquisition, mayReleaseLock } from './ghub-mesh-lock-rules.ts
 import { decideSyncQueueAction } from './ghub-mesh-queue-rules.ts';
 
 import { acceptHistorySend } from './ghub-mesh-history-rules.ts';
+import { admitRecipient } from './ghub-mesh-recipient-rules.ts';
 import { readMeshHistory } from './ghub-mesh-history.mjs';
 
 const LEDGER_FILE = 'owner-mail-receipts.json';
@@ -1172,14 +1173,14 @@ export function createDashboardMail({
 
   function resolveRecipients(to, peerSet) {
     if (to === COLONY_RECIPIENT) {
-      return [...peerSet].filter((peer) => peer !== normalizedActor);
+      return [...peerSet].filter((peer) => peer !== normalizedActor && admitRecipient(Number(peerSet.has(peer)), Number(peer === normalizedActor)));
     }
     const candidate = typeof to === 'string' ? to.trim() : '';
     if (candidate === '') return [];
     if (candidate === normalizedActor) {
       fail(400, 'Cannot send a message to yourself', 'self-addressed');
     }
-    if (!peerSet.has(candidate)) {
+    if (!admitRecipient(Number(peerSet.has(candidate)), Number(candidate === normalizedActor))) {
       fail(400, 'Invalid recipient', 'invalid-recipient');
     }
     return [candidate];

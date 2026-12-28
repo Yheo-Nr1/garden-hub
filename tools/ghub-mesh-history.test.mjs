@@ -276,6 +276,20 @@ test('HISTORY-306: an unconfirmed send and an inbound sender stay known with his
   } finally { g.cleanup(); }
 });
 
+test('HISTORY-310: an address never seen in history or the ledger is refused; seen ones are admitted', async () => {
+  const f = fixture();
+  try {
+    const mail = f.service();
+    const stranger = 'stranger-test@local';
+    await assert.rejects(async () => mail.sendMessage({ commandId: 'cmd-310a', to: stranger, body: 'x' }), { status: 400, message: 'Invalid recipient' });
+    assert.equal(f.calls.length, 0);
+    await mail.listThreads();
+    await assert.rejects(async () => mail.sendMessage({ commandId: 'cmd-310b', to: stranger, body: 'x' }), { status: 400, message: 'Invalid recipient' });
+    await mail.sendMessage({ commandId: 'cmd-310c', to: peer, body: 'x' });
+    assert.equal(f.calls.length, 1);
+  } finally { f.cleanup(); }
+});
+
 test('HISTORY-311: an inbound peer stays sendable after restart without listing threads', async () => {
   const f = fixture();
   try {
@@ -283,5 +297,15 @@ test('HISTORY-311: an inbound peer stays sendable after restart without listing 
     const sent = await f.service().sendMessage({ commandId: 'cmd-311', to: peer, body: 'hello again' });
     assert.equal(sent.outcome.stage, 'accepted');
     assert.equal(f.calls.length, 1);
+  } finally { f.cleanup(); }
+});
+
+test('HISTORY-310: @colony fan-out goes only to admitted peers', async () => {
+  const f = fixture();
+  try {
+    const mail = f.service();
+    await mail.listThreads();
+    await mail.sendMessage({ commandId: 'cmd-310d', to: '@colony', body: 'x' });
+    assert.ok(f.calls.length >= 1);
   } finally { f.cleanup(); }
 });

@@ -43,10 +43,13 @@ import { join } from 'node:path';
 import { createStore, writeDurableJsonAtomically } from './ghub-mcp-store.mjs';
 import { assertCommandId, receiptFor, TransportHostError } from './ghub-transport-host.mjs';
 import { deliveryLevel, fanoutCommand, fanoutCount } from './ghub-chat-rules.ts';
-import { MeshTransportError, meshStageName } from './ghub-mesh-transport.mjs';
+import { MeshTransportError, meshStageName, resolveMeshTarget } from './ghub-mesh-transport.mjs';
 import { shouldAdvanceInboxCursor, shouldClaimReplied, shouldRetryConversation } from './ghub-mesh-sync-rules.ts';
 import { decideLockAcquisition, mayReleaseLock } from './ghub-mesh-lock-rules.ts';
 import { decideSyncQueueAction } from './ghub-mesh-queue-rules.ts';
+
+import { acceptHistorySend } from './ghub-mesh-history-rules.ts';
+import { readMeshHistory } from './ghub-mesh-history.mjs';
 
 const LEDGER_FILE = 'owner-mail-receipts.json';
 const LEDGER_VERSION = 1;
@@ -403,6 +406,24 @@ export function createDashboardMail({
     }
   }
 
+  const hasHistory = hasMesh && typeof meshTransport.historyPage === 'function'
+    && typeof meshTransport.historyEvents === 'function';
+
+  async function historyMessages() {
+    try {
+      const metadata = new Map();
+      for (const entry of Object.values(loadLedger().entries)) {
+        const outcome = entry.receipt?.outcome;
+        if (outcome?.conversation_id && entry.target) {
+          metadata.set(outcome.conversation_id, { threadId: outcome.thread_id, target: entry.target, to: outcome.to });
+        }
+      }
+      return await readMeshHistory(meshTransport, normalizedActor, metadata);
+    } catch {
+      fail(503, 'Mesh history unavailable', 'mesh-history-unavailable');
+    }
+  }
+
   function meshStatePath() {
     return join(normalizedMailDir, MESH_FILE);
   }
@@ -570,6 +591,13 @@ export function createDashboardMail({
   function meshAddresses() {
     if (!hasMesh) return {};
     try {
+      if (hasHistory) {
+        const addresses = {};
+        for (const entry of Object.values(loadLedger().entries)) {
+          if (entry.target && entry.receipt?.outcome?.to) addresses[entry.target] = entry.receipt.outcome.to;
+        }
+        return addresses;
+      }
       return loadMeshState().addresses;
     } catch {
       return {};
@@ -652,6 +680,7 @@ export function createDashboardMail({
     const messageId = receipt && receipt.outcome && typeof receipt.outcome.message_id === 'string'
       ? receipt.outcome.message_id
       : null;
+    if (hasHistory) return { stage: 'accepted', state: 'accepted', provenance: 'mesh-conversation', observed_at: receipt.recorded_at };
     if (messageId !== null) {
       const mesh = meshDelivery({ id: messageId, createdAt: receipt.recorded_at });
       if (mesh !== null) return mesh;
@@ -763,6 +792,10 @@ export function createDashboardMail({
 
   async function syncMeshOnce({ waitMs } = {}) {
     if (!hasMesh) fail(503, 'Mesh transport is not configured', 'mesh-unavailable');
+    if (hasHistory) {
+      const messages = await historyMessages();
+      return { source: 'available', configured: true, agent: meshTransport.agent, inbound: 0, tracked: messages.length };
+    }
     let state = loadMeshState();
     let items = [];
     try {
@@ -995,6 +1028,7 @@ export function createDashboardMail({
     if (!hasMesh) {
       return { source: 'available', configured: false, agent: null, addresses: {}, cursor: 0, tracked: 0 };
     }
+    if (hasHistory) return { source: 'available', configured: true, agent: meshTransport.agent, addresses: meshAddresses(), cursor: 0, tracked: 0 };
     let state;
     try {
       state = loadMeshState();
@@ -1015,7 +1049,7 @@ export function createDashboardMail({
   let ledgerQueue = Promise.resolve();
 
   function withLedgerLock(fn) {
-    const run = ledgerQueue.then(fn);
+    const run = ledgerQueue.then(() => hasHistory ? withMeshStateLock(fn) : fn());
     ledgerQueue = run.then(() => undefined, () => undefined);
     return run;
   }
@@ -1083,7 +1117,7 @@ export function createDashboardMail({
       body: message.body,
       created_at: message.createdAt,
       ...(message.replyTo === undefined ? {} : { reply_to: message.replyTo }),
-      delivery: deliveryFor(message, transportReceipts),
+      delivery: message.delivery ?? deliveryFor(message, transportReceipts),
     };
   }
 
@@ -1178,9 +1212,69 @@ export function createDashboardMail({
     });
   }
 
+  async function sendHistoryOne({ id, to, body, threadId, payloadHash, fanout, original }) {
+    const key = `${id}\u0000${to}`;
+    const existing = await withLedgerLock(() => {
+      const entries = loadLedger().entries;
+      if (!fanout && (entries[id] || Object.keys(entries).some(k => k.startsWith(`${id}\u0000`) && k !== key))) {
+        fail(409, 'Command id already used with different payload', 'command-id-conflict');
+      }
+      const entry = entries[key];
+      if (entry && entry.payload_hash !== payloadHash) fail(409, 'Command id already used with different payload', 'command-id-conflict');
+      return entry;
+    });
+    if (existing?.receipt) {
+      if (existing.receipt.outcome?.mesh_status !== 'accepted' || !existing.target) {
+        fail(409, 'Legacy receipt cannot be replayed through Mesh history', 'legacy-receipt');
+      }
+      return { ...existing.receipt, duplicate: true };
+    }
+    const target = existing?.target ?? original?.meshPeer ?? (MESH_ID_PATTERN.test(to) ? to : resolveMeshTarget(to, await meshTransport.list()));
+    if (!target) fail(503, 'Mesh recipient unavailable', 'mesh-unavailable');
+    const claim = await withLedgerLock(() => {
+      const state = loadLedger();
+      const entry = state.entries[key];
+      if (entry) {
+        if (entry.payload_hash !== payloadHash) fail(409, 'Command id already used with different payload', 'command-id-conflict');
+        return entry;
+      }
+      if (!fanout && (state.entries[id] || Object.keys(state.entries).some(k => k.startsWith(`${id}\u0000`) && k !== key))) {
+        fail(409, 'Command id already used with different payload', 'command-id-conflict');
+      }
+      const pending = { payload_hash: payloadHash, target };
+      state.entries[key] = pending;
+      saveLedger(state);
+      return pending;
+    });
+    if (claim.receipt) return { ...claim.receipt, duplicate: true };
+    let outcome;
+    try {
+      outcome = await meshTransport.send({ to: claim.target, content: body,
+        messageId: createHash('sha256').update(key).digest('hex') });
+    } catch {
+      fail(503, 'Mesh send unavailable', 'mesh-unavailable');
+    }
+    if (!acceptHistorySend(Number(outcome?.status === 'accepted'), Number(typeof outcome?.conversationId === 'string' && SAFE_ID_PATTERN.test(outcome.conversationId)))) {
+      fail(503, 'Mesh send unavailable', 'mesh-unavailable');
+    }
+    const receipt = receiptFor(key, 'mail-send', {
+      message_id: outcome.conversationId, conversation_id: outcome.conversationId,
+      thread_id: threadId ?? outcome.conversationId, to, status: 'queued', stage: 'accepted', mesh_status: 'accepted',
+    }, clockIso());
+    receipt.command_id = id;
+    return withLedgerLock(() => {
+      const state = loadLedger();
+      const current = state.entries[key];
+      if (current.receipt) return { ...current.receipt, duplicate: true };
+      current.receipt = receipt;
+      saveLedger(state);
+      return receipt;
+    });
+  }
+
   // One recipient: the existing single-message path, unchanged in behaviour.
   async function sendOne({ id, to, body, threadId, replyTo, payloadHash, original, peerSet, fanout = false }) {
-    const store = storeFor(peerSet);
+    const store = hasHistory ? null : storeFor(peerSet);
     const running = inflight.get(`${id}\u0000${to}`);
     if (running) {
       if (running.payloadHash !== payloadHash) {
@@ -1191,6 +1285,7 @@ export function createDashboardMail({
     }
 
     const task = (async () => {
+      if (hasHistory) return sendHistoryOne({ id, to, body, threadId, payloadHash, fanout, original });
       const existing = await withLedgerLock(() => {
         const entries = loadLedger().entries;
         // A command id claimed by a fan-out holds a command-level snapshot; a
@@ -1291,7 +1386,7 @@ export function createDashboardMail({
     let original = null;
     if (replyTo !== undefined && replyTo !== null) {
       normalizedReplyTo = assertSafeId(replyTo, 'replyTo', 'invalid-reply-to');
-      const { messages } = storeNow().listMessages();
+      const messages = hasHistory ? await historyMessages() : storeNow().listMessages().messages;
       const found = messages.find((message) => message.id === normalizedReplyTo) ?? null;
       if (!found || (found.from !== normalizedActor && found.to !== normalizedActor)) {
         fail(404, 'Original message not found', 'message-not-found');
@@ -1300,6 +1395,7 @@ export function createDashboardMail({
     }
 
     const peerSet = currentPeers();
+    if (hasHistory && original) peerSet.add(original.to === normalizedActor ? original.from : original.to);
     let recipients;
     let resolvedThreadId = normalizedThreadId;
 
@@ -1477,12 +1573,15 @@ export function createDashboardMail({
     return task;
   }
 
-  function listThreads({ limit = DEFAULT_PAGE_LIMIT, cursor = null } = {}) {
+  function listThreads(options = {}) {
+    return hasHistory ? historyMessages().then(messages => listThreadsFrom(options, { messages, dropped: 0 }))
+      : listThreadsFrom(options, storeNow().listMessages());
+  }
+
+  function listThreadsFrom({ limit = DEFAULT_PAGE_LIMIT, cursor = null }, { messages, dropped }) {
     const pageLimit = validateLimit(limit);
     const after = decodeCursor(cursor, ['latest_at', 'thread_id']);
-    const store = storeNow();
-    const { messages, dropped } = store.listMessages();
-    const transportReceipts = readTransportReceipts(transportHost);
+    const transportReceipts = hasHistory ? [] : readTransportReceipts(transportHost);
 
     const groups = new Map();
     for (const message of messages) {
@@ -1548,13 +1647,16 @@ export function createDashboardMail({
     };
   }
 
-  function getThreadHistory(threadId, { limit = DEFAULT_PAGE_LIMIT, cursor = null } = {}) {
+  function getThreadHistory(threadId, options = {}) {
+    return hasHistory ? historyMessages().then(messages => getThreadHistoryFrom(threadId, options, { messages, dropped: 0 }))
+      : getThreadHistoryFrom(threadId, options, storeNow().listMessages());
+  }
+
+  function getThreadHistoryFrom(threadId, { limit = DEFAULT_PAGE_LIMIT, cursor = null }, { messages, dropped }) {
     const safeThreadId = assertSafeId(threadId, 'threadId', 'invalid-thread-id');
     const pageLimit = validateLimit(limit);
     const after = decodeCursor(cursor, ['created_at', 'id']);
-    const store = storeNow();
-    const { messages, dropped } = store.listMessages();
-    const transportReceipts = readTransportReceipts(transportHost);
+    const transportReceipts = hasHistory ? [] : readTransportReceipts(transportHost);
 
     const threadMessages = messages.filter(
       (message) => message.threadId === safeThreadId && (message.from === normalizedActor || message.to === normalizedActor),

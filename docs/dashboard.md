@@ -554,29 +554,32 @@ through the existing Colony Mesh — there is no second delivery path:
 - The hub joins Mesh under its **own registered identity** through
   identity-runtime's join, never an agent's sidecar or credential, and sends
   each message as itself. A recipient sees the hub's own Mesh ID as the sender.
-- A message is written to the local mail store first, then sent over Mesh by
-  message id (Mesh's own idempotency reuses the conversation on a retry). A
-  Mesh failure never loses the local message: its stage simply stays `accepted`.
-- **Delivery evidence** is read back from the conversation's recorded events
-  over the hub's own inbox capability: `delivered`, `visible`, `replied`,
-  `failed`. `accepted` is still not delivered — only a recorded report raises
-  the stage, and a reply requires a recorded `replied` event. The decision is
-  the proven `meshStage` rule in `tools/ghub-mesh-rules.ts`.
-- **Inbound items** are read from the hub's own Mesh inbox. Mesh writes the
-  verified `[mesh from <mesh ID>]` (or `[mesh reply from <mesh ID> re
-  conversation_id=<id>]`) first line itself, so arrival is authenticated
-  evidence; a frame without that line is refused. An inbound item is recorded in
-  the mail store and its sender becomes addressable, so the owner can reply over
-  the Mesh. Its stage is still `accepted`: nobody reported seeing or answering
-  it.
-- The Mesh state file (`mesh-deliveries.json`) keeps only ids, addresses, event
-  types and the inbox cursor — never message text and never a credential.
-  Message text only ever lands in the local mail store.
+- The hub sends directly to Mesh using a stable command key. The local receipt
+  ledger stores only IDs, payload hashes and thread metadata. An unavailable
+  Mesh returns a failed send.
+- The threads and message bodies are reconstructed from the hub's authenticated
+  `history/list` and `history/events` reads. A routed reply and its original
+  reply event appear once. Expired content is shown as expired. Unavailable
+  history produces an HTTP 503.
+- Delivery evidence comes from the conversation events. Acceptance alone does
+  not establish delivery.
+- Keep the enrollment working directory stable across releases. Set
+  `GHUB_MESH_IDENTITY_CWD` to the existing enrollment directory if the
+  launcher uses a changing working directory. Otherwise the process working
+  directory is used. A different enrollment identity cannot read the old
+  endpoint history; an unauthorized history request returns HTTP 503.
+- Mesh must provide the history API and retain history for the hub endpoint.
+  The history API must return positive persisted reply sequences, stable
+  conversation IDs and at most the requested 100 rows per page. Identical
+  rows overlapping a page boundary are deduplicated. A page advertising more
+  history must advance the cursor; a terminal page may repeat identical rows
+  at the current cursor. Conflicting records, invalid pagination or a walk
+  exceeding 100 pages fail with HTTP 503.
+  Existing local mail files are left in place for MCP mail and are ignored by
+  Mesh-configured dashboard chat.
 
-`GET /api/mail/mesh` reports the hub's Mesh identity, resolved addresses and
-inbox cursor (no credential, no message text). `POST /api/mail/mesh/sync` reads
-the inbox and re-reads the tracked conversations' events, behind the same chat
-access rule and exact-`Origin` requirement as `POST /api/mail/messages`.
+`GET /api/mail/mesh` reports transport metadata; `POST /api/mail/mesh/sync`
+checks history availability under the existing chat access rule.
 
 **Desktop and mobile clients (#236).** The desktop client runs on Windows and
 macOS from one source (`tools/ghub-desktop.mjs`); the Android app is a

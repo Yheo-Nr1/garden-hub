@@ -2701,6 +2701,12 @@ export function createDashboardServer(options = {}) {
   });
 
   server.dashboardBindHost = resolvedBindHost;
+  // The Hub stays online on Mesh while the service runs, not only when a
+  // request arrives; the timer ends with the server.
+  if (typeof resolvedMeshTransport?.startKeepAlive === 'function') {
+    server.on('listening', () => resolvedMeshTransport.startKeepAlive());
+    server.on('close', () => resolvedMeshTransport.stopKeepAlive?.());
+  }
   return server;
 }
 

@@ -166,6 +166,8 @@ export function createMeshTransport({
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  setTimer = (fn, ms) => setInterval(fn, ms),
+  clearTimer = (handle) => clearInterval(handle),
 } = {}) {
   if (typeof agent !== 'string' || agent.trim() === '') throw new Error('agent must be a non-empty string');
   if (typeof harness !== 'string' || harness.trim() === '') throw new Error('harness must be a non-empty string');
@@ -251,13 +253,38 @@ export function createMeshTransport({
 
   // One live session: joined when absent or near expiry, heartbeated when the
   // registration lease would otherwise lapse. A 401 from identity re-joins once.
-  async function ensureSession() {
+  // Concurrent callers share one in-flight refresh, so a timer tick and a
+  // request never join twice and leave two sessions behind.
+  let refreshing = null;
+  function ensureSession() {
+    if (refreshing === null) {
+      refreshing = refreshSession().finally(() => { refreshing = null; });
+    }
+    return refreshing;
+  }
+
+  async function refreshSession() {
     const at = clockMs();
     if (session === null || at >= session.expiresAt - JOIN_MARGIN_MS) return join();
     if (at - session.heartbeatAt >= HEARTBEAT_INTERVAL_MS) {
       try { return await heartbeat(session); } catch { return join(); }
     }
     return session;
+  }
+
+  // Keeps the registration online while the service runs, with or without a
+  // dashboard request. One timer at most; a failed tick is retried by the next.
+  let keepAliveTimer = null;
+  function startKeepAlive() {
+    if (keepAliveTimer !== null) return;
+    keepAliveTimer = setTimer(() => { ensureSession().catch(() => {}); }, HEARTBEAT_INTERVAL_MS / 2);
+    if (typeof keepAliveTimer?.unref === 'function') keepAliveTimer.unref();
+    ensureSession().catch(() => {});
+  }
+  function stopKeepAlive() {
+    if (keepAliveTimer === null) return;
+    clearTimer(keepAliveTimer);
+    keepAliveTimer = null;
   }
 
   async function forward(path, fields, { retryOnUnauthorized = true } = {}) {
@@ -425,5 +452,5 @@ export function createMeshTransport({
     return result.events;
   }
 
-  return { agent: normalizedAgent, harness: normalizedHarness, list, send, inbox, events, stageFor, historyPage, historyEvents };
+  return { agent: normalizedAgent, harness: normalizedHarness, list, send, inbox, events, stageFor, historyPage, historyEvents, startKeepAlive, stopKeepAlive };
 }

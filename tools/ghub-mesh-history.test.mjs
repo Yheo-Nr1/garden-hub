@@ -257,3 +257,20 @@ test('HISTORY-307: two identical replies in one thread stay two messages, none e
     assert.equal(purged.messages.filter(m => m.body === '[Message expired]').length, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('HISTORY-306: an unconfirmed send and an inbound sender stay known with history on', async () => {
+  const f = fixture();
+  try {
+    f.unavailable();
+    const other = peer;
+    await assert.rejects(async () => f.service().sendMessage({ commandId: 'cmd-306', to: other, body: 'x' }), { status: 503 });
+    assert.ok(Object.hasOwn(f.service().meshInfo().addresses, other));
+  } finally { f.cleanup(); }
+  const g = fixture();
+  try {
+    const mail = g.service();
+    assert.deepEqual(mail.meshInfo().addresses, {});
+    await mail.listThreads();
+    assert.ok(Object.hasOwn(mail.meshInfo().addresses, peer));
+  } finally { g.cleanup(); }
+});

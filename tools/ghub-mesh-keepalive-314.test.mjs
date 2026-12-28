@@ -70,3 +70,57 @@ test('MESH-314: without the keep-alive no heartbeat is sent while idle', async (
   assert.equal(count('/heartbeat'), before);
   assert.equal(state.timers.length, 0);
 });
+
+test('MESH-314: a 401 retry joins instead of reusing a session whose heartbeat is in flight', async () => {
+  const joins = [];
+  let release;
+  const hold = new Promise((r) => { release = r; });
+  let clock = 1_000_000;
+  let continuity = 0;
+  const fetchImpl = async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    if (path.endsWith('/join')) {
+      joins.push(joins.length + 1);
+      return json({
+        leaseId: 'lease', sessionToken: `tok${joins.length}`, expiresAt: clock + 3_600_000,
+        meshEnrollment: { status: 'enrolled', meshId: 'hub@m', heartbeatCredential: 'cred' },
+      });
+    }
+    if (path.endsWith('/heartbeat')) { await hold; return json({ ok: true }); }
+    continuity += 1;
+    const sent = JSON.parse(init.body).sessionToken;
+    return sent === 'tok1' ? json({}, 401) : json({ ok: true });
+  };
+  const transport = createMeshTransport({
+    fetchImpl, now: () => clock, setTimer: () => ({}), clearTimer: () => {},
+  });
+  await transport.list();
+  clock += 60_000;
+  transport.startKeepAlive();
+  await new Promise((r) => setImmediate(r));
+  const pending = transport.list();
+  release();
+  await pending;
+  assert.equal(joins.length, 2);
+  assert.ok(continuity >= 2);
+});
+
+test('MESH-314: the dashboard server starts the keep-alive on listening and stops it on close', async () => {
+  const { once } = await import('node:events');
+  const { createDashboardServer } = await import('./ghub-dashboard.mjs');
+  const events = [];
+  const meshTransport = {
+    startKeepAlive: () => events.push('start'),
+    stopKeepAlive: () => events.push('stop'),
+    list: async () => ({}),
+  };
+  const server = createDashboardServer({
+    config: { repositories: [] }, sessionToken: 'test-token', meshTransport,
+  });
+  assert.deepEqual(events, []);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  assert.deepEqual(events, ['start']);
+  await new Promise((resolve) => server.close(resolve));
+  assert.deepEqual(events, ['start', 'stop']);
+});

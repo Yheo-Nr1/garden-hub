@@ -3,6 +3,9 @@
 // clears the advisories yet, so each one is raised to its patched version here.
 // A constraint only lifts a version: if a plugin asks for a higher one, that wins.
 // Drop an entry once the plugin it comes from already resolves a patched version.
+// BouncyCastle (bcprov-jdk18on, bcpkix-jdk18on) is deliberately not raised: bcprov 1.85
+// with bcpkix 1.84 makes validateSigningDebug fail on the
+// id_MLKEM768_RSA2048_SHA3_256 composite algorithm. Revisit when AGP ships a fix.
 buildscript {
     dependencies {
         constraints {

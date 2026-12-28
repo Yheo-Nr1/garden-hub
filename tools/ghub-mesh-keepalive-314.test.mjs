@@ -73,10 +73,12 @@ test('MESH-314: without the keep-alive no heartbeat is sent while idle', async (
 
 test('MESH-314: a 401 retry joins instead of reusing a session whose heartbeat is in flight', async () => {
   const joins = [];
-  let release;
-  const hold = new Promise((r) => { release = r; });
+  const sentTokens = [];
+  let release401;
+  let releaseBeat;
+  const hold401 = new Promise((r) => { release401 = r; });
+  const holdBeat = new Promise((r) => { releaseBeat = r; });
   let clock = 1_000_000;
-  let continuity = 0;
   const fetchImpl = async (url, init) => {
     const path = new URL(String(url)).pathname;
     if (path.endsWith('/join')) {
@@ -86,23 +88,31 @@ test('MESH-314: a 401 retry joins instead of reusing a session whose heartbeat i
         meshEnrollment: { status: 'enrolled', meshId: 'hub@m', heartbeatCredential: 'cred' },
       });
     }
-    if (path.endsWith('/heartbeat')) { await hold; return json({ ok: true }); }
-    continuity += 1;
+    if (path.endsWith('/heartbeat')) { await holdBeat; return json({ ok: true }); }
     const sent = JSON.parse(init.body).sessionToken;
-    return sent === 'tok1' ? json({}, 401) : json({ ok: true });
+    sentTokens.push(sent);
+    if (sent === 'tok1') { await hold401; return json({}, 401); }
+    return json({ ok: true });
   };
   const transport = createMeshTransport({
     fetchImpl, now: () => clock, setTimer: () => ({}), clearTimer: () => {},
   });
-  await transport.list();
+  const settle = () => new Promise((r) => setImmediate(r));
+  // The request starts first and its 401 is held.
+  const pending = transport.list();
+  await settle();
+  assert.deepEqual(sentTokens, ['tok1']);
+  // A keep-alive tick starts a heartbeat that stays pending.
   clock += 60_000;
   transport.startKeepAlive();
-  await new Promise((r) => setImmediate(r));
-  const pending = transport.list();
-  release();
+  await settle();
+  // The 401 is released while the heartbeat call is pending.
+  release401();
+  await settle();
+  releaseBeat();
   await pending;
   assert.equal(joins.length, 2);
-  assert.ok(continuity >= 2);
+  assert.deepEqual(sentTokens, ['tok1', 'tok2']);
 });
 
 test('MESH-314: the dashboard server starts the keep-alive on listening and stops it on close', async () => {

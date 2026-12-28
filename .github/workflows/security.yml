@@ -131,9 +131,11 @@ jobs:
         run: node tools/security-gate.mjs sarif control-results --expect-findings
 
   gradle-dependencies:
-    # android/ has no Gradle lockfile yet. The dependency graph is submitted so
-    # GitHub raises private Dependabot alerts. This needs write access, so it
-    # runs only on the default branch and the schedule, never on pull requests.
+    # The dependency graph is submitted so GitHub raises private Dependabot
+    # alerts. android/app/gradle.lockfile pins every resolved version, so the
+    # graph reports the locked versions instead of whatever resolves at run
+    # time. This needs write access, so it runs only on the default branch and
+    # the schedule, never on pull requests.
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -40,6 +40,7 @@ buildscript {
             classpath("com.google.protobuf:protobuf-java:3.25.5")
             classpath("com.google.protobuf:protobuf-kotlin:3.25.5")
             classpath("org.apache.commons:commons-compress:1.26.0")
+            classpath("org.apache.commons:commons-lang3:3.18.0")
             // Raised together: a mismatch between the three breaks debug signing.
             val bouncycastle = "1.85"
             listOf(
@@ -62,6 +63,7 @@ allprojects {
     configurations.configureEach {
         val cfg = this
         val netty = "4.1.137.Final"
+        val floors = mutableListOf<String>()
         listOf(
             "netty-buffer",
             "netty-codec",
@@ -74,11 +76,19 @@ allprojects {
             "netty-resolver",
             "netty-transport",
             "netty-transport-native-unix-common",
-        ).forEach { artifact ->
+        ).forEach { floors += "io.netty:$it:$netty" }
+        // The same Unified Test Platform configurations also resolve guava,
+        // protobuf and commons-lang3 below their patched versions, and the
+        // buildscript constraints do not reach them either.
+        floors += "com.google.guava:guava:33.7.2-jre"
+        floors += "com.google.protobuf:protobuf-java:3.25.5"
+        floors += "com.google.protobuf:protobuf-kotlin:3.25.5"
+        floors += "org.apache.commons:commons-lang3:3.18.0"
+        floors.forEach { coordinate ->
             try {
-                project.dependencies.constraints.add(name, "io.netty:$artifact:$netty")
+                project.dependencies.constraints.add(name, coordinate)
             } catch (e: Throwable) {
-                cfg.resolutionStrategy.force("io.netty:$artifact:$netty")
+                cfg.resolutionStrategy.force(coordinate)
             }
         }
     }

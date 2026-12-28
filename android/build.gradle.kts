@@ -6,6 +6,9 @@
 // BouncyCastle (bcprov-jdk18on, bcpkix-jdk18on) is deliberately not raised: bcprov 1.85
 // with bcpkix 1.84 makes validateSigningDebug fail on the
 // id_MLKEM768_RSA2048_SHA3_256 composite algorithm. Revisit when AGP ships a fix.
+// This means the bcprov (2 critical, 3 high) and bcpkix alerts of #302 stay open on
+// purpose; this change is "Part of #302", not "Closes #302". Both libraries only sign
+// debug and release builds on the build machine and never ship in the APK.
 buildscript {
     dependencies {
         constraints {

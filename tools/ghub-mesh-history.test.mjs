@@ -233,3 +233,27 @@ test('HISTORY-262-13: history replies require the persisted positive event seque
   };
   await assert.rejects(() => readMeshHistory(transport, 'owner', new Map()), /invalid history reply/i);
 });
+
+test('HISTORY-307: two identical replies in one thread stay two messages, none expired', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'ghub-history-'));
+  try {
+    const later = '2026-01-01T00:01:00Z';
+    const copy2 = { ...copy, cursor: 3, conversationId: 'copy-2', createdAt: later };
+    const events = [
+      { type: 'replied', sequence: 4, createdAt: at, content: copy.content },
+      { type: 'replied', sequence: 5, createdAt: later, content: copy.content },
+    ];
+    const transport = {
+      async historyPage() { return { meshId: hub, entries: [request, copy, copy2], nextCursor: 3, hasMore: false }; },
+      async historyEvents(id) { return id === request.conversationId ? events : []; },
+      async send() {}, async inbox() {}, async stageFor() {},
+    };
+    const result = await createDashboardMail({ mailDir: root, peers: [peer], meshTransport: transport }).getThreadHistory(request.conversationId);
+    assert.deepEqual(result.messages.map(m => m.body), ['question', 'answer', 'answer']);
+    assert.equal(new Set(result.messages.map(m => m.id)).size, 3);
+    events[1] = { type: 'replied', sequence: 5, createdAt: later, content: null, purgedAt: later };
+    const purged = await createDashboardMail({ mailDir: root, peers: [peer], meshTransport: transport }).getThreadHistory(request.conversationId);
+    assert.equal(purged.messages.filter(m => m.body === 'answer').length, 1);
+    assert.equal(purged.messages.filter(m => m.body === '[Message expired]').length, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
